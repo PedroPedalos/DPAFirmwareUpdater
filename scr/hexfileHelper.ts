@@ -63,7 +63,10 @@ export async function getHexFileMetadata(lines: AsyncIterable<string>): Promise<
       const EntryPointAddressH = hexToDWord(lineRaw.substring(9, 13));
       const EntryPointAddressL = hexToDWord(lineRaw.substring(13, 17));
       entryPointAddress = EntryPointAddressL + (EntryPointAddressH << 16);
+    } else if (recType === '01') {
+      // End of file record, can break out of loop if desired, but we'll just continue to count lines
     }
+
     // ignore other recTypes for bytes/entryPoint
   }
   return { totalBytes, totalLines, entryPointAddress };

@@ -53,7 +53,7 @@ export function verifyProt(msg: string, calcFCS: (input: string) => string): num
  *  -2   = Unknown command
  *  -3   = Checksum (FCS/BCD) error
  */
-export function verifyProtCharger(msg: string, calcFCS: (input: string) => string): number {
+export function verifyProtocolCharger(msg: string, calcFCS: (input: string) => string): number {
   const len = msg.length;
   if (len < 3) return -1;
   if (msg[0] !== '#') return -1;

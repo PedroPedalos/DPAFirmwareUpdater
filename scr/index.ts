@@ -36,6 +36,16 @@ async function main() {
       case 'help':
         printMainHelp();
         break;
+      case 'upgrade':
+        const updater1 = new BaseUpdater();
+        const deviceInfo1 = await updater1.findDevice();
+        if (deviceInfo1) {
+          console.log(`Starting upgrade of device: ${deviceInfo1.identifier} on port ${deviceInfo1.port}`);
+          await updater1.updateFirmware(path.join(process.cwd(), './tests/hexfiles/Tx_L4.hex'));
+        } else {
+          console.log('No device found.');
+        }
+        break;
       case 'exit':
         console.log('Exiting...');
         rl.close();
@@ -48,8 +58,9 @@ async function main() {
         } else {
           console.log('No device found.');
         }
+        break;
       case '2':
-        const metadata = await getHexFileMeta(path.join(process.cwd(), './hexfiles/Tx_L4.hex'));
+        const metadata = await getHexFileMeta(path.join(process.cwd(), './tests/hexfiles/Tx_L4.hex'));
         console.log(`Hex file metadata: Total Lines=${metadata.totalLines}, Total Bytes=${metadata.totalBytes}, Entry Point Address=${metadata.entryPointAddress}`);
         break;
       default:

@@ -1,4 +1,4 @@
-import { verifyProt, verifyProtCharger } from '../scr/protocolutil';
+import { verifyProt, verifyProtocolCharger } from '../scr/protocolutil';
 
 // Simple FCS/BCD function for testing: XOR of char codes, 2-digit uppercase hex
 function calcFCS(msg: string): string {
@@ -78,24 +78,24 @@ describe('verifyProtCharger', () => {
     const bcd = calcFCS(body);
     const msg = body + bcd + '*'; // 18+2+1=21
     expect(msg.length).toBe(21);
-    expect(verifyProtCharger(msg, calcFCS)).toBe(0);
+    expect(verifyProtocolCharger(msg, calcFCS)).toBe(0);
   });
 
   it('returns -1 for too short message', () => {
-    expect(verifyProtCharger('#*', calcFCS)).toBe(-1);
+    expect(verifyProtocolCharger('#*', calcFCS)).toBe(-1);
   });
 
   it('returns -1 for wrong start/end chars', () => {
     const body = '#00RDaaaallllBB';
     const bcd = calcFCS(body);
-    expect(verifyProtCharger('@00RDaaaallllBB' + bcd + '*', calcFCS)).toBe(-1);
-    expect(verifyProtCharger('#00RDaaaallllBB' + bcd + '#', calcFCS)).toBe(-1);
+    expect(verifyProtocolCharger('@00RDaaaallllBB' + bcd + '*', calcFCS)).toBe(-1);
+    expect(verifyProtocolCharger('#00RDaaaallllBB' + bcd + '#', calcFCS)).toBe(-1);
   });
 
   it('returns -2 for unknown command', () => {
     const body = '#00XZaaaallllBB';
     const bcd = calcFCS(body);
-    expect(verifyProtCharger(body + bcd + '*', calcFCS)).toBe(-2);
+    expect(verifyProtocolCharger(body + bcd + '*', calcFCS)).toBe(-2);
   });
 
   it('returns -3 for BCD error', () => {
@@ -104,13 +104,13 @@ describe('verifyProtCharger', () => {
     const wrongBcd = '00';
     const msg = body + wrongBcd + '*'; // 18+2+1=21
     expect(msg.length).toBe(21);
-    expect(verifyProtCharger(msg, calcFCS)).toBe(-3);
+    expect(verifyProtocolCharger(msg, calcFCS)).toBe(-3);
   });
 
   it('returns -1 for RD with wrong length', () => {
     const body = '#00RDaaaallllBB'; // len = 15, should be 17
     const bcd = calcFCS(body);
-    expect(verifyProtCharger(body + bcd + '*', calcFCS)).toBe(-1);
+    expect(verifyProtocolCharger(body + bcd + '*', calcFCS)).toBe(-1);
   });
 
   it('returns -1 for WD with non-multiple-of-4 data', () => {
@@ -118,6 +118,6 @@ describe('verifyProtCharger', () => {
     // Make len = 17, len1 = 5, not multiple of 4
     const body = '#00WDabcdefghijklm'; // len = 17, len1 = 5
     const bcd = calcFCS(body);
-    expect(verifyProtCharger(body + bcd + '*', calcFCS)).toBe(-1);
+    expect(verifyProtocolCharger(body + bcd + '*', calcFCS)).toBe(-1);
   });
 });

@@ -28,12 +28,42 @@ export type ParsedPacket = {
   end: string;
 };
 
-// Protocol line parser
-export function parseProtocolLine(line: string): ParsedPacket | null {
+/**
+ * Parses a protocol line specific to the charger protocol.
+ *
+ * This function delegates to `parseProtocolLine` with the charger protocol prefix (`#`).
+ * Returns a `ParsedPacket` object if the line is valid, or `null` otherwise.
+ *
+ * @param line - The input string representing a protocol line to be parsed.
+ * @returns A `ParsedPacket` if parsing is successful; otherwise, `null`.
+ */
+export function parseChargerProtocolLine(line: string): ParsedPacket | null {
+    return parseProtocolLine(line, '#')
+}
+
+
+/**
+ * Parses a protocol line according to the custom serial protocol specification.
+ *
+ * The protocol line is expected to have the following structure:
+ * - Starts with a specific start character (default '@')
+ * - Contains a 2-character address
+ * - Contains a 2-character command (must be one of the valid protocol commands)
+ * - May contain a 2-digit error code and optional payload or data, depending on the command
+ * - Ends with a 2-character BCD and a specific end character ('*')
+ *
+ * The function distinguishes between reply packets (with error codes) and regular packets,
+ * extracting the error code and payload or data as appropriate.
+ *
+ * @param line - The protocol line to parse.
+ * @param startChar - The expected start character (default is '@').
+ * @returns A `ParsedPacket` object with the parsed fields, or `null` if the line is invalid.
+ */
+export function parseProtocolLine(line: string, startChar: string = '@'): ParsedPacket | null {
   if (!line || line.length < 8) return null;
   const start = line[0];
   const end = line[line.length - 1];
-  if (start !== '@' || end !== '*') return null;
+  if (start !== startChar || end !== '*') return null;
   const address = line.substring(1, 3);
   const command = line.substring(3, 5) as ProtocolCommand;
   const bcd = line.substring(line.length - 3, line.length - 1);

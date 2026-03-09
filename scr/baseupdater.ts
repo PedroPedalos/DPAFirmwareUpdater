@@ -7,6 +7,9 @@ import {
         parseProtocolLine,
         buildProtocolPacket
     } from './serialprotocol';
+import { getHexFileMeta } from "./hexfileHelper";
+import path from "path/win32";
+import { verifyProtocolCharger } from "./protocolutil";
 
 export enum DeviceType {
     UNKNOWN,
@@ -59,7 +62,7 @@ export class BaseUpdater implements  IBaseUpdater
                 console.log(`Received response from ${port.path}: ${response}`);
                 if (response.includes(TritonIdentifier) || response.includes(NeptuneIdentifier)) {
                     console.log(`Charger found on port ${port.path}`);
-                    port.close(); // Close the port before returning device info
+                    
                     return {
                         type: response.includes(TritonIdentifier) ? DeviceType.CHARGER : DeviceType.TRANSMITTER,
                         port: port.path,
@@ -70,7 +73,9 @@ export class BaseUpdater implements  IBaseUpdater
                 console.error(`Error communicating with port ${port.path}:`, err);
             } finally {
                 // No device found on this port, close it and continue searching
-                port.close();
+                if (port.isOpen) {
+                    port.close(); // Close the port before returning device info
+                }
             }
         }
         
@@ -88,6 +93,60 @@ export class BaseUpdater implements  IBaseUpdater
     {
         // Implementation to update firmware
         console.log(`Updating firmware from ${firmwarePath}`);
+        const portinfo = await this.findDevice();
+        if (!portinfo) {
+            console.error('No device found. Cannot update firmware.');
+            return;
+        }
+        console.log(`Device found: ${portinfo.identifier} on port ${portinfo.port}`);
+        console.log(`Getting hex file info for ${firmwarePath} for firmware update...`);
+        const receiverFile = path.join(process.cwd(), './tests/hexfiles/Tx_L4.hex');
+
+        const meta = await getHexFileMeta(receiverFile);
+        console.log(`Hex file metadata: Total Lines=${meta.totalLines}, Total Bytes=${meta.totalBytes}, Entry Point Address=${meta.entryPointAddress}`);
+        console.log(`Opening serial port ${portinfo.port} for firmware update...`);
+        const port = await this.OpenSerialPort(portinfo.port);
+
+        // Example: Send a command to the device
+        const RxBuffer = await SendCommandCharger(port, ProtocolCommandTypes.CMD_VERSION);
+        // const res = verifyProtocolCharger(RxBuffer);
+
+        // if (RxBuffer.Contains("TRITON BOOTLOADER"))
+        // {
+        //     lblBurnerVersion.Text = RxBuffer.Substring(11, (RxBuffer.Length - 11 - 3));
+        //     DisplayIncrementalMessage("Connection Established with BootManager...\n");
+            
+        // }
+        // else
+        // {
+        //     MessageBox.Show("Fw Application not allowed for fw upgrade!", "Message", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        //     lblBurnerVersion.Text = RxBuffer.Substring(11, (RxBuffer.Length - 11 - 3));
+            
+        //     serialPort1.Close();
+
+        // }
+    }
+
+    private async OpenSerialPort(portPath: string): Promise<SerialPort> {
+        const port = new SerialPort({ path: portPath, baudRate: 115200, dataBits: 8, stopBits: 2, parity: "none", autoOpen: false });
+        console.log(`Checking port: ${port.path}`);
+        try {
+            await new Promise<void>((resolve, reject) => {
+                port.open((err) => {
+                    if (err) reject(err);
+                    else resolve();
+                });
+            });
+        } catch (err) {
+            console.error(`Failed to open port ${port.path}:`, err);
+            throw new Error(`Failed to open port ${port.path}, error: ${err}`);
+        }
+        if (!port.isOpen) {
+            console.error(`Port ${port.path} is not open. Skipping.`);
+            throw new Error(`Failed to open port ${port.path}`);
+        }
+
+        return port;
     }
 
     // public  async MainThreadCharger(): Promise<void>
