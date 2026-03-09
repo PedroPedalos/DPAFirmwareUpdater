@@ -27,7 +27,7 @@ export enum ProtocolCommandTypes {
 
 let serialPort: SerialPort | null = null;
 
-function CalcFCS(msg: string): string {
+export function calcFCS(msg: string): string {
   let i: number;
   let intBCC: number, intASC: number;
   let strTemp: string, strBCC: string;
@@ -240,7 +240,7 @@ export async function SendCommandCharger(port: SerialPort, command_type: Protoco
   switch (command_type) {
     case ProtocolCommandTypes.CMD_VERSION: // VERSION
       strTxBuf = "#" + "00" + "RP";
-      BCD = CalcFCS(strTxBuf);
+      BCD = calcFCS(strTxBuf);
       strTxBuf = strTxBuf + BCD + "*\r";
 
       break;

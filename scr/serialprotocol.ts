@@ -1,3 +1,5 @@
+import { calcFCS } from "./serialhelper";
+
 // Protocol command type
 export type ProtocolCommand =
   | 'RP'  // Read Version
@@ -113,12 +115,11 @@ export function parseProtocolLine(line: string, startChar: string = '@'): Parsed
 
 // Packet builder
 export function buildProtocolPacket(
-  address: string,
-  command: ProtocolCommand,
-  data: string,
-  calcFCS: (body: string) => string
+    command: ProtocolCommand,
+    data: string,
+    address: string = '00'
 ): string {
   const body = `@${address}${command}${data}`;
   const bcd = calcFCS(body);
-  return `${body}${bcd}*`;
+  return `${body}${bcd}*\r`;
 }
