@@ -28,11 +28,11 @@ export function verifyProtocol(replyMsg: string): number {
       if (len1 <= 0 || len1 % 4 !== 0) return -1;
     }
   } else if (cmd === 'T') {
-    if (subcmd !== 'S') return -2;
+    if (!('SH'.includes(subcmd))) return -2;
   } else if (cmd === 'E') {
     if (subcmd !== 'F') return -2;
   } else if (cmd === 'U') {
-    if (!('DSEBTWRA'.includes(subcmd))) return -2;
+    if (!('DSEBTWRAU'.includes(subcmd))) return -2;
   } else if (cmd === 'G') {
     if (subcmd !== 'C') return -2;
   } else {

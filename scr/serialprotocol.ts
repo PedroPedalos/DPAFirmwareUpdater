@@ -1,6 +1,42 @@
 import { calcFCS } from "./serialhelper";
 
 export const packetTerminator = '\r';
+
+// Command types for protocol packets
+export const CMD_VERSION = "RP";
+
+export const CMD_START_UPDATE_STM32 = "US";
+export const CMD_START_UPDATE_DSP = "UB";
+
+export const CMD_UPDATE_ERASE_STM32 = "UE";
+export const CMD_UPDATE_ERASE_DSP = "UX";
+
+export const CMD_UPDATE_ADDRESS_HIGH_STM32 = "UA";
+export const CMD_SET_ADDRESS_STM32 = "UH";
+
+export const CMD_UPDATE_ADDRESS_HIGH_DSP = "UG";
+export const CMD_SET_ADDRESS_DSP = "UI";
+
+export const CMD_SEND_DATA = "UD";
+export const CMD_SEND_DATA_DSP = "UY";
+
+
+export const CMD_UPDATE_DATA_REMAINDER_STM32 = "UU";
+export const CMD_UPDATE_DATA_REMAINDER_DSP = "UZ";
+
+
+export const CMD_END_UPDATE_STM32 = "UT";
+export const CMD_END_UPDATE_DSP = "UF";
+
+export const CMD_RESET_BOOTLOADER = "RB";
+export const CMD_TEST = "TS";
+export const CMD_FULL_ERASE = "FE";
+
+export const CMD_RESET_AREA_CODE = "RC";
+export const CMD_GET_AREA_CODE = "GC";
+export const CMD_SET_HEX_TOTAL_SIZE = "TH";  // programmo il size totale da trasmettere
+export const CMD_RESET = "WJ"; // reset del dispositivo, senza uscire dal bootloader, per es. dopo un update
+
 // Protocol command type
 export type ProtocolCommand =
   | 'RP'  // Read Version

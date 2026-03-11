@@ -9,6 +9,7 @@ import { hexToDWord } from './hexutil';
  * @property entryPointAddress - The entry point address specified in the HEX file, or `null` if not present.
  */
 export interface HexFileMeta {
+  fileName?: string; // Optional property to hold the file name, can be set when reading from a file
   totalBytes: number;
   totalLines: number;
   entryPointAddress: number | null;
@@ -91,7 +92,9 @@ export async function getHexFileMeta(filePath: string): Promise<HexFileMeta> {
   }
   const file = await fs.open(filePath, 'r');
   try {
-    return await getHexFileMetadata(file.readLines());
+    let metadata = await getHexFileMetadata(file.readLines());
+    metadata.fileName = filePath;
+    return metadata;
   } finally {
     await file.close();
   }

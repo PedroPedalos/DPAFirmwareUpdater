@@ -67,7 +67,7 @@ async function main() {
         break;
       case '3':
         const neptuneUpdater = new NeptuneTXUpdater();
-        await neptuneUpdater.updateFirmware(path.join(process.cwd(), './tests/hexfiles/Tx_L4.hex'));
+        await neptuneUpdater.updateFirmware(path.join(process.cwd(), './tests/hexfiles/Tx_L4.hex'), path.join(process.cwd(), './tests/hexfiles/Charger_G0B0.hex'));
         break;
       default:
         console.log("Unknown command. Type 'help' to see available commands.");

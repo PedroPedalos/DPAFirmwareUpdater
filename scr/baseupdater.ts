@@ -2,13 +2,13 @@ import { SerialPort } from "serialport";
 import { IBaseUpdater } from "./ibaseupdater";
 import { ProtocolCommandTypes, readLineWithTimeout, SendCommandCharger } from "./serialhelper";
 import {
-        ProtocolCommand,
-        ParsedPacket,
-        parseProtocolLine,
-        buildProtocolPacket,
-        buildChargerProtocolPacket,
-        packetTerminator
-    } from './serialprotocol';
+    ProtocolCommand,
+    ParsedPacket,
+    parseProtocolLine,
+    buildProtocolPacket,
+    buildChargerProtocolPacket,
+    packetTerminator
+} from './serialprotocol';
 import { getHexFileMeta } from "./hexfileHelper";
 import path from "path/win32";
 import { verifyProtocol } from "./protocolutil";
@@ -29,8 +29,7 @@ export type DeviceInfo = {
     identifier: string;
 }
 
-export abstract class BaseUpdater implements  IBaseUpdater
-{
+export abstract class BaseUpdater implements IBaseUpdater {
     readonly TritonIdentifier = "TRITON BOOTLOADER";
     readonly NeptuneIdentifier = "NEPTUNE BOOTLOADER";
     private readonly protocolStartChar: string = '@';
@@ -38,16 +37,15 @@ export abstract class BaseUpdater implements  IBaseUpdater
     private verifyReply: (serialReply: string) => number = verifyProtocol;
 
     constructor(protocolStartChar: string, verifyReply?: (serialReply: string) => number) {
-            this.protocolStartChar = protocolStartChar;
-            this.verifyReply = verifyReply ?? verifyProtocol;
+        this.protocolStartChar = protocolStartChar;
+        this.verifyReply = verifyReply ?? verifyProtocol;
     }
 
-    public async findDevice(): Promise<DeviceInfo | null>
-    {
+    public async findDevice(): Promise<DeviceInfo | null> {
         const ports = await SerialPort.list();
         if (ports.length === 0) {
-        console.log('No serial ports found.');
-        return null;
+            console.log('No serial ports found.');
+            return null;
         }
 
         for (const portinfo of ports) {
@@ -71,12 +69,12 @@ export abstract class BaseUpdater implements  IBaseUpdater
 
             try {
                 // Try triton protocol first, if it fails, try neptune protocol
-                let packet = buildChargerProtocolPacket('RP', '');            
+                let packet = buildChargerProtocolPacket('RP', '');
                 let response = await this.SendCommand(port, packet);
                 console.log(`Received response from ${port.path}: ${response}`);
                 if (response.includes(this.TritonIdentifier)) {
                     console.log(`Charger found on port ${port.path}`);
-                    
+
                     return {
                         type: DeviceType.CHARGER,
                         port: port.path,
@@ -84,12 +82,12 @@ export abstract class BaseUpdater implements  IBaseUpdater
                     };
                 }
                 // Try Neptune protocol first, if it fails, try neptune protocol
-                packet = buildProtocolPacket('RP', '');            
+                packet = buildProtocolPacket('RP', '');
                 response = await this.SendCommand(port, packet);
                 console.log(`Received response from ${port.path}: ${response}`);
                 if (response.includes(this.NeptuneIdentifier)) {
                     console.log(`Transmitter found on port ${port.path}`);
-                    
+
                     return {
                         type: DeviceType.TRANSMITTER,
                         port: port.path,
@@ -105,13 +103,12 @@ export abstract class BaseUpdater implements  IBaseUpdater
                 }
             }
         }
-        
+
         console.log('No compatible device found on any port.');
         return null;
     }
 
-    public async listPorts(): Promise<string[]>
-    {
+    public async listPorts(): Promise<string[]> {
         const ports = await SerialPort.list();
         return ports.map(port => port.path);
     }
@@ -138,18 +135,24 @@ export abstract class BaseUpdater implements  IBaseUpdater
         return port;
     }
 
-    protected async SendCommand(port: SerialPort, command: string, address: string = ""): Promise<string> {
-      try {
-          port.flush();
-          await new Promise<void>((resolve, reject) => {
-            port.write(command + packetTerminator, (err) => {
-              if (err) reject(err);
-              else resolve();
+    protected async SendCommandAndParse(port: SerialPort, command: string, timeout: number = 2000): Promise<ParsedPacket | null> {
+        const reply = await this.SendCommand(port, command, timeout);
+
+        return parseProtocolLine(reply);
+    }
+
+    protected async SendCommand(port: SerialPort, command: string, timeout: number = 2000): Promise<string> {
+        try {
+            port.flush();
+            await new Promise<void>((resolve, reject) => {
+                port.write(command + packetTerminator, (err) => {
+                    if (err) reject(err);
+                    else resolve();
+                });
             });
-          });
-        
-        
-          const reply = await readLineWithTimeout(port, 2000);
+
+
+            const reply = await readLineWithTimeout(port, timeout);
             console.log(`Sent: ${command} Received: ${reply}`);
 
             // Verify reply validity
@@ -158,39 +161,36 @@ export abstract class BaseUpdater implements  IBaseUpdater
                 console.error(`Received invalid reply: ${reply}`);
                 throw new Error(`Received invalid reply: ${reply}, error code: ${rc}`);
             }
-          
-          return reply;
-        
-      } catch (error) {
-        console.error(`Error sending command '${command}' to port ${port.path}:`, error);
-        throw error;
-      }
-    
+
+            return reply;
+
+        } catch (error) {
+            console.error(`Error sending command '${command}' to port ${port.path}:`, error);
+            throw error;
+        }
+
     }
 
     protected getVersion(strVersion: string): number[] {
         const versionComponents: string[] = strVersion.split('.');
         let maj = 0, min = 0, build = 0;
-        if (versionComponents.length >= 3)
-        {
-            if (parseInt(versionComponents[0], 10) &&
-                parseInt(versionComponents[1], 10) &&
-                parseInt(versionComponents[2], 10))
-            {
+        if (versionComponents.length >= 3) {
+            if (
+                !isNaN(Number(versionComponents[0])) &&
+                !isNaN(Number(versionComponents[1])) &&
+                !isNaN(Number(versionComponents[2]))
+            ) {
                 maj = parseInt(versionComponents[0], 10);
                 min = parseInt(versionComponents[1], 10);
-                build = parseInt(versionComponents[2], 10);                 
-            }
-            else
-            {
+                build = parseInt(versionComponents[2], 10);
+            } else {
                 throw new Error("Error parsing version number\n");
             }
         }
-        else
-        {
+        else {
             throw new Error("Invalid version format\n");
         }
-        return [ maj, min, build ];
+        return [maj, min, build];
     }
 
 
@@ -198,20 +198,15 @@ export abstract class BaseUpdater implements  IBaseUpdater
         const maj = ver[0];
         const min = ver[1];
         const build = ver[2];
-        if (maj < v1)
-        {
+        if (maj < v1) {
             return true;
         }
-        else if (maj == v1)
-        {
-            if (min < v2)
-            {
+        else if (maj == v1) {
+            if (min < v2) {
                 return true;
             }
-            else if (min == v2)
-            {
-                if (build < v3)
-                {
+            else if (min == v2) {
+                if (build < v3) {
                     return true;
                 }
             }
@@ -220,5 +215,5 @@ export abstract class BaseUpdater implements  IBaseUpdater
         return false;
     }
 
-    
+
 }
