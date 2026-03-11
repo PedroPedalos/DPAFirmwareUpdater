@@ -49,7 +49,7 @@ export async function getHexFileMetadata(lines: AsyncIterable<string>): Promise<
       // Only count if numByteStr is valid hex
       if (/^[0-9a-fA-F]{2}$/.test(numByteStr)) {
         const nByte = hexToDWord(numByteStr);
-        console.log(`Line ${totalLines}: Record Type 00 with ${nByte} bytes (hex: ${numByteStr})`);
+        // console.log(`Line ${totalLines}: Record Type 00 with ${nByte} bytes (hex: ${numByteStr})`);
         totalBytes += nByte;
       }
       else {

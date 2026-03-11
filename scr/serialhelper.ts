@@ -1,6 +1,7 @@
 import { SerialPort } from 'serialport';
 import type readline from 'readline';
 import { dwordToHexString, wordToHexString } from './hexutil';
+import { buildChargerProtocolPacket } from './serialprotocol';
 
 export enum ProtocolCommandTypes {
   CMD_VERSION = 0,
@@ -239,19 +240,20 @@ export async function SendCommandCharger(port: SerialPort, command_type: Protoco
 
   switch (command_type) {
     case ProtocolCommandTypes.CMD_VERSION: // VERSION
-      strTxBuf = "#" + "00" + "RP";
-      BCD = calcFCS(strTxBuf);
-      strTxBuf = strTxBuf + BCD + "*\r";
-
+      strTxBuf = buildChargerProtocolPacket('RP', '');
+      // strTxBuf = "#" + "00" + "RP";
+      // BCD = calcFCS(strTxBuf);
+      // strTxBuf = strTxBuf + BCD + "*\r";
       break;
 
-    /*case ProtocolCommandTypes.CMD_START_UPDATE_STM32: // START UPDATE_STM32
-      st = dwordToHexString(SizeHEXFile);
-      strTxBuf = "#" + "00" + "US" + "0000" + "0000" + st;
-      BCD = CalcFCS(strTxBuf);
-      strTxBuf = strTxBuf + BCD + "*\r";
+    case ProtocolCommandTypes.CMD_START_UPDATE_STM32: // START UPDATE_STM32
+      //st = dwordToHexString(SizeHEXFile);
+      strTxBuf = buildChargerProtocolPacket('US', "0000" + "0000" /*+ st*/);
+      // strTxBuf = "#" + "00" + "US" + "0000" + "0000" + st;
+      // BCD = CalcFCS(strTxBuf);
+      // strTxBuf = strTxBuf + BCD + "*\r";
       break;
-    case ProtocolCommandTypes.CMD_UPDATE_ERASE_STM32: // ERASE SECTOR
+    /*case ProtocolCommandTypes.CMD_UPDATE_ERASE_STM32: // ERASE SECTOR
 
       st = wordToHexString(SectorToErase);
       strTxBuf = "#" + "00" + "UE" + "0000" + st;
@@ -361,7 +363,7 @@ export async function SendCommandCharger(port: SerialPort, command_type: Protoco
       break;*/
     default:
       strTxBuf = "#" + "00" + "RP";
-      BCD = CalcFCS(strTxBuf);
+      BCD = calcFCS(strTxBuf);
       strTxBuf = strTxBuf + BCD + "*\r";
       break;
   }

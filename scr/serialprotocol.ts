@@ -1,5 +1,6 @@
 import { calcFCS } from "./serialhelper";
 
+export const packetTerminator = '\r';
 // Protocol command type
 export type ProtocolCommand =
   | 'RP'  // Read Version
@@ -117,9 +118,20 @@ export function parseProtocolLine(line: string, startChar: string = '@'): Parsed
 export function buildProtocolPacket(
     command: ProtocolCommand,
     data: string,
+    address: string = '00',
+    startChar: string = '@'
+): string {
+  const body = `${startChar}${address}${command}${data}`;
+  const bcd = calcFCS(body);
+  return `${body}${bcd}*`;
+}
+
+// Packet builder
+export function buildChargerProtocolPacket(
+    command: ProtocolCommand,
+    data: string,
     address: string = '00'
 ): string {
-  const body = `@${address}${command}${data}`;
-  const bcd = calcFCS(body);
-  return `${body}${bcd}*\r`;
+  return buildProtocolPacket(command, data, address, '#');
 }
+

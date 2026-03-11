@@ -64,8 +64,8 @@ describe('serialprotocol', () => {
   });
 
   it('builds a valid RP packet', () => {
-    const packet = buildProtocolPacket('00', 'RP', '', calcFCS);
-    expect(packet).toBe('@00RP42*');
+    const packet = buildProtocolPacket('RP', '', '00', '@');
+    expect(packet).toBe('@00RP42*\r');
   });
 
   it('parses a packet with data', () => {
@@ -79,9 +79,9 @@ describe('serialprotocol', () => {
   });
 
   it('builds a UD packet with data', () => {
-    const packet = buildProtocolPacket('00', 'UD', '1234', calcFCS);
+    const packet = buildProtocolPacket('UD', '1234');
     const expectedFCS = calcFCS('@00UD1234');
-    expect(packet).toBe(`@00UD1234${expectedFCS}*`);
+    expect(packet).toBe(`@00UD1234${expectedFCS}*\r`);
   });
 
   it('returns null for malformed packet', () => {

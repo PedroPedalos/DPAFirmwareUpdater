@@ -17,6 +17,7 @@ module.exports = {
   externals: {
     serialport: 'serialport',
   },
+  devtool: 'source-map',
   resolve: {
     extensions: ['.ts', '.js'],
   },
