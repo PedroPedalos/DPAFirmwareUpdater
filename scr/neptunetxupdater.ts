@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import { SerialPort } from "serialport";
 import { BaseUpdater, DeviceType } from "./baseupdater";
 import { getHexFileMeta, HexFileMeta } from "./hexfileHelper";
-import { buildChargerProtocolPacket, buildProtocolPacket, CMD_SEND_DATA, CMD_UPDATE_ADDRESS_HIGH_STM32, CMD_UPDATE_DATA_REMAINDER_STM32 } from "./serialprotocol";
+import { buildChargerProtocolPacket, buildProtocolPacket, CMD_SEND_DATA, CMD_SEND_DATA_DSP, CMD_START_UPDATE_DSP, CMD_UPDATE_ADDRESS_HIGH_DSP, CMD_UPDATE_ADDRESS_HIGH_STM32, CMD_UPDATE_DATA_REMAINDER_DSP, CMD_UPDATE_DATA_REMAINDER_STM32, CMD_UPDATE_ERASE_DSP } from "./serialprotocol";
 import { readLineWithTimeout } from "./serialhelper";
 import { verifyProtocol } from "./protocolutil";
 import { dwordToHexString, hexToDWord, wordToHexString } from "./hexutil";
@@ -59,10 +59,20 @@ export class NeptuneTXUpdater extends BaseUpdater {
 
         // 6. Send the actual firmware data in chunks, handling responses and errors as needed
         // This would involve reading the HEX and DSP files, sending data packets, and waiting for acknowledgments from the device
-        await this.sendFirmware(hexFileMetadataInfo);
+        await this.sendStmFirmware(hexFileMetadataInfo);
         
+        console.log('Firmware data sending completed.');
 
+        // Sleep for a short time before starting DSP update, if needed
+        await new Promise(resolve => setTimeout(resolve, 3000));
 
+        await this.sendStartUpdateDSP(this.serialPort, dspFileMetadataInfo.totalBytes);
+
+        await this.sendEraseSectorDSP(this.serialPort, 0);
+
+        await this.sendDSPFirmware(dspFileMetadataInfo);
+        
+        console.log('DSP firmware data sending completed.');
 
         // Close port and end update process
         this.serialPort.flush();
@@ -137,7 +147,7 @@ export class NeptuneTXUpdater extends BaseUpdater {
             const wordAsHex = wordToHexString(sectorToErase);
             const packet = buildProtocolPacket('UE', "0000" + wordAsHex);
             
-            const reply = await this.SendCommandAndParse(this.serialPort!, packet);
+            const reply = await this.SendCommandAndParse(this.serialPort!, packet, 2000);
 
             if (!reply || reply.errorCode !== '00') {
                 throw new Error(`Error erasing sector ${sectorToErase}: device responded with error code ${reply?.errorCode}`);
@@ -149,7 +159,43 @@ export class NeptuneTXUpdater extends BaseUpdater {
         }
     }
 
-    private async sendFirmware(hexFileInfo: HexFileMeta): Promise<void> {
+    private async sendStartUpdateDSP(port: SerialPort, hexSize: number): Promise<void> {
+        console.log(`Sending start update command for DSP with size ${hexSize} bytes...`);
+        try {
+            const hexAsHex = dwordToHexString(hexSize);
+            const packet = buildProtocolPacket(CMD_START_UPDATE_DSP, "00000001" + hexAsHex);
+            
+            const reply = await this.SendCommandAndParse(this.serialPort!, packet);
+
+            if (!reply || reply.errorCode !== '00') {
+                throw new Error(`Error sending start update command, device responded with error code ${reply?.errorCode}`);
+            }
+            
+        } catch (error) {
+            console.error(`Error sending start update command to port ${port.path}:`, error);
+            throw error;
+        }
+    }
+
+    private async sendEraseSectorDSP(port: SerialPort, sectorToErase: number): Promise<void> {
+        console.log(`Erasing DSP sector ${sectorToErase}...`);
+        try {
+            const wordAsHex = wordToHexString(sectorToErase);
+            const packet = buildProtocolPacket(CMD_UPDATE_ERASE_DSP, "0000" + wordAsHex);
+            
+            const reply = await this.SendCommandAndParse(this.serialPort!, packet, 3000);
+
+            if (!reply || reply.errorCode !== '00') {
+                throw new Error(`Error erasing sector ${sectorToErase}: device responded with error code ${reply?.errorCode}`);
+            }
+            
+        } catch (error) {
+            console.error(`Error sending erase sector command to port ${port.path}:`, error);
+            throw error;
+        }
+    }
+
+    private async sendStmFirmware(hexFileInfo: HexFileMeta): Promise<void> {
         // Open the file
         const file = await fs.open(hexFileInfo.fileName!, 'r');
 
@@ -161,126 +207,250 @@ export class NeptuneTXUpdater extends BaseUpdater {
         let currentAddressOld = 0;
         let fwData = "";
         let nByteOld = 0;
-        let Current_Size = 0;
-        let WrDataCounter = 0;
         for await (const line of file.readLines()) {
+            try {
+                // extract the record type and byte count
+                const rec_type = line.substring(7, 9);
+                const num_byte = line.substring(1, 3);
 
-            // extract the record type and byte count
-            const rec_type = line.substring(7, 9);
-            const num_byte = line.substring(1, 3);
+                if (num_line == 5634)
+                {
+                    Progress2 = 1;
+                }
 
-            if (num_line == 5634)
-            {
-                Progress2 = 1;
-            }
+                switch (rec_type)
+                {
+                    case "00":
+                        let numOfBytes = hexToDWord(num_byte) * 2;
+                        // extract the address
 
-            switch (rec_type)
-            {
-                case "00":
-                    let numOfBytes = hexToDWord(num_byte) * 2;
-                    // extract the address
+                        const st_addressL = line.substring(3, 7);
+                        const AddrL = hexToDWord(st_addressL);
+                        currentAddress = AddrL + (AddrH << 16);
+                        // extract the string including the address
+                        fwData = line.substring(3, 7) + line.substring(9, 9 + numOfBytes);
 
-                    const st_addressL = line.substring(3, 7);
-                    const AddrL = hexToDWord(st_addressL);
-                    currentAddress = AddrL + (AddrH << 16);
-                    // extract the string including the address
-                    fwData = line.substring(3, 7) + line.substring(9, 9 + numOfBytes);
+                        if (currentAddress == 0x8026A40)
+                        {
+                            Progress2 = 1;
+                        }
 
-                    if (currentAddress == 0x8026A40)
-                    {
-                        Progress2 = 1;
-                    }
+                        // See if there are any address gaps in the HEX file.
+                        if (currentAddress - currentAddressOld != nByteOld)
+                        {
+                            // we send a memory of the current block
+                            const packet = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_STM32, "00000001");
+                            const reply = await this.SendCommandAndParse(this.serialPort!, packet, 3000);
+                            if (!reply || reply.errorCode !== '00')
+                            {
+                                console.error("Communication error! Firmware upgrade failed!");
+                                throw new Error(`Failed to send block data due to device error: ${reply?.errorCode}`);
+                            }
+                        }
 
-                    // See if there are any address gaps in the HEX file.
-                    if (currentAddress - currentAddressOld != nByteOld)
-                    {
+                    // retry_send_command1:
+                        // Send hex data packet
+                        const packet = buildProtocolPacket(CMD_SEND_DATA, "0000" + fwData);
+                        const RxBuffer = await this.SendCommandAndParse(this.serialPort!, packet, 500);
+                        if (!RxBuffer || RxBuffer.errorCode !== '00')
+                        {
+                            console.error("Communication error! Firmware upgrade failed!");
+                            throw new Error(`Failed to send block data due to device error: ${RxBuffer?.errorCode}`);
+                        }
+                        
+                        currentAddressOld = currentAddress;
+                        nByteOld = numOfBytes / 2;
+
+                        break;
+                    case "04":
+                        // address high
                         // we send a memory of the current block
-                        const packet = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_STM32, "00000001");
-                        const reply = await this.SendCommandAndParse(this.serialPort!, packet);
+                        const packet2 = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_STM32, "00000001");
+                        const reply = await this.SendCommandAndParse(this.serialPort!, packet2);
                         if (!reply || reply.errorCode !== '00')
                         {
                             console.error("Communication error! Firmware upgrade failed!");
                             throw new Error(`Failed to send block data due to device error: ${reply?.errorCode}`);
                         }
-                        Current_Size = 0;
-                    }
 
-                    Current_Size += numOfBytes / 2;
-                    if (Current_Size >= 2048)
-                    {
-                        Current_Size = 0;
-                    }
-                // retry_send_command1:
-                    WrDataCounter++;
-                    if (WrDataCounter == 67)
-                    {
-                        const res = 0;
-                    }
+                        const st_addressH = line.substring(9, 9 + 4);
+                        AddrH = hexToDWord(st_addressH);
+                    // retry_send_command2:
+                        const data = wordToHexString(AddrH & 0xFFFF);
+                        const packet3 = buildProtocolPacket(CMD_UPDATE_ADDRESS_HIGH_STM32, "0000" + data);
+                        const reply3 = await this.SendCommandAndParse(this.serialPort!, packet3);
+                        if (!reply3 || reply3.errorCode !== '00')
+                        {
+                            console.error("Communication error! Firmware upgrade failed!");
+                            throw new Error(`Failed to send block data due to device error: ${reply3?.errorCode}`);
+                        }
+                        break;
+                    case "05":
+                        // entry point
+                        const EntryPointAddressH = hexToDWord(line.substring(9, 13));
+                        const EntryPointAddressL = hexToDWord(line.substring(13, 17));
+                        const EntryPointAddress = EntryPointAddressL + (EntryPointAddressH << 16);
+                        break;
+                    case "01":
+                    default:
+                        break;
+                }
 
-                    // Send hex data packet
-                    const packet = buildProtocolPacket(CMD_SEND_DATA, "0000" + fwData);
-                    const RxBuffer = await this.SendCommandAndParse(this.serialPort!, packet, 5000);
-                    if (!RxBuffer || RxBuffer.errorCode !== '00')
-                    {
-                        console.error("Communication error! Firmware upgrade failed!");
-                        throw new Error(`Failed to send block data due to device error: ${RxBuffer?.errorCode}`);
-                    }
-                    
-                    currentAddressOld = currentAddress;
-                    nByteOld = numOfBytes / 2;
+                if (num_line == 29)
+                {
+                    Progress2 = 1;
 
-                    break;
-                case "04":
-                    // address high
-                    // we send a memory of the current block
-                    const packet2 = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_STM32, "00000001");
-                    const reply = await this.SendCommandAndParse(this.serialPort!, packet2);
-                    if (!reply || reply.errorCode !== '00')
-                    {
-                        console.error("Communication error! Firmware upgrade failed!");
-                        throw new Error(`Failed to send block data due to device error: ${reply?.errorCode}`);
-                    }
-
-                    Current_Size = 0;
-
-                    const st_addressH = line.substring(9, 9 + 4);
-                    AddrH = hexToDWord(st_addressH);
-                // retry_send_command2:
-                    const data = wordToHexString(AddrH & 0xFFFF);
-                    const packet3 = buildProtocolPacket(CMD_UPDATE_ADDRESS_HIGH_STM32, "0000" + data);
-                    const reply3 = await this.SendCommandAndParse(this.serialPort!, packet3);
-                    if (!reply3 || reply3.errorCode !== '00')
-                    {
-                        console.error("Communication error! Firmware upgrade failed!");
-                        throw new Error(`Failed to send block data due to device error: ${reply3?.errorCode}`);
-                    }
-                    break;
-                case "05":
-                    // entry point
-                    const EntryPointAddressH = hexToDWord(line.substring(9, 13));
-                    const EntryPointAddressL = hexToDWord(line.substring(13, 17));
-                    const EntryPointAddress = EntryPointAddressL + (EntryPointAddressH << 16);
-                    break;
-                case "01":
-                default:
-                    break;
+                }
+                num_line++;
+                Progress2 = Math.trunc((num_line * 100) / hexFileInfo.totalLines);
+                if (Progress2 != OldProgress)
+                {
+                    console.log(`Progress: ${Progress2}%`);
+                    OldProgress = Progress2;
+                    if (Progress2 > 100) Progress2 = 100;
+                }
+            } catch (error) {
+                console.error(`Error processing line ${num_line} of HEX file:`, error);
+                await file.close();
+                throw error;
             }
-
-            if (num_line == 29)
-            {
-                Progress2 = 1;
-
-            }
-            num_line++;
-            Progress2 = Math.trunc((num_line * 100) / hexFileInfo.totalLines);
-            if (Progress2 != OldProgress)
-            {
-                console.log(`Progress: ${Progress2}%`);
-                OldProgress = Progress2;
-                if (Progress2 > 100) Progress2 = 100;
-            }
-
         } 
+        
+        console.log('Firmware data sending completed.');
+    }
+
+    private async sendDSPFirmware(dspFileInfo: HexFileMeta): Promise<void> {
+        console.log(`Starting to send DSP firmware data from file ${dspFileInfo.fileName} with total size ${dspFileInfo.totalBytes} bytes...`);
+        // Open the file
+        const file = await fs.open(dspFileInfo.fileName!, 'r');
+
+        let num_line = 0;
+        let Progress2 = 0;
+        let OldProgress = 0;
+        let AddrH = 0;
+        let currentAddress = 0;
+        let currentAddressOld = 0;
+        let fwData = "";
+        let nByteOld = 0;
+        let Current_Size = 0;
+        for await (const line of file.readLines()) {
+            try {
+                // extract the record type and byte count
+                const rec_type = line.substring(7, 9);
+                const num_byte = line.substring(1, 3);
+
+                if (num_line == 5464)
+                {
+                    Progress2 = 1;
+                }
+
+                switch (rec_type)
+                {
+                    case "00":
+                        let numOfBytes = hexToDWord(num_byte) * 2;
+                        // extract the address
+
+                        const st_addressL = line.substring(3, 7);
+                        const AddrL = hexToDWord(st_addressL);
+                        currentAddress = AddrL + (AddrH << 16);
+                        // extract the string including the address
+                        fwData = line.substring(3, 7) + line.substring(9, 9 + numOfBytes);
+
+                        
+                        // vediamo se ci sono "salti di adrress nel file HEX
+                        if (currentAddress - currentAddressOld != nByteOld)
+                        {
+                            // we send a memory of the current block
+                            const packet = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_DSP, "00000001");
+                            const reply = await this.SendCommandAndParse(this.serialPort!, packet, 3000);
+                            if (!reply || reply.errorCode !== '00')
+                            {
+                                console.error("Communication error! Firmware upgrade failed!");
+                                throw new Error(`Failed to send DSP block data due to device error: ${reply?.errorCode}`);
+                            }
+                        }
+
+                    //retry_send_command1:
+
+                        // Send hex data packet
+                        const packet = buildProtocolPacket(CMD_SEND_DATA_DSP, "0000" + fwData);
+                        const RxBuffer = await this.SendCommandAndParse(this.serialPort!, packet, 800);
+                        if (!RxBuffer || RxBuffer.errorCode !== '00')
+                        {
+                            console.error("Communication error! Firmware upgrade failed!");
+                            throw new Error(`Failed to send block data due to device error: ${RxBuffer?.errorCode}`);
+                        }
+                        
+                        
+                        currentAddressOld = currentAddress;
+                        nByteOld = numOfBytes / 2;
+
+                        break;
+                    case "04":
+                        // address high
+
+
+                        //// inviamo una memorizzazione del blocco corrente
+                        // we send a memory of the current block
+                        const packet2 = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_DSP, "00000001");
+                        const reply = await this.SendCommandAndParse(this.serialPort!, packet2, 3000);
+                        if (!reply || reply.errorCode !== '00')
+                        {
+                            console.error("Communication error! Firmware upgrade failed!");
+                            throw new Error(`Failed to send DSP block data due to device error: ${reply?.errorCode}`);
+                        }
+
+                        const st_addressH = line.substring(9, 9 + 4);
+                        AddrH = hexToDWord(st_addressH);
+                    // retry_send_command2:
+                        const data = wordToHexString(AddrH & 0xFFFF);
+                        const packet3 = buildProtocolPacket(CMD_UPDATE_ADDRESS_HIGH_DSP, "0000" + data);
+                        const reply3 = await this.SendCommandAndParse(this.serialPort!, packet3);
+                        if (!reply3 || reply3.errorCode !== '00')
+                        {
+                            console.error("Communication error! Firmware upgrade failed!");
+                            throw new Error(`Failed to send block data due to device error: ${reply3?.errorCode}`);
+                        }
+                        break;
+                    case "05":
+                        // entry point
+                        const EntryPointAddressH = hexToDWord(line.substring(9, 13));
+                        const EntryPointAddressL = hexToDWord(line.substring(13, 17));
+                        const EntryPointAddress = EntryPointAddressL + (EntryPointAddressH << 16);
+                        break;
+                    case "01":
+                    default:
+                        break;
+
+                }
+                if (num_line == 29)
+                {
+                    Progress2 = 1;
+                }
+                num_line++;
+
+                Progress2 = Math.trunc((num_line * 100) / dspFileInfo.totalLines);
+                if (Progress2 != OldProgress)
+                {
+                    console.log(`Progress: ${Progress2}%`);
+                    OldProgress = Progress2;
+                    if (Progress2 > 100) Progress2 = 100;
+                }
+            } catch (error) {
+                console.error(`Error processing line ${num_line} of DSP HEX file:`, error);
+                await file.close();
+                throw error;
+            }
+
+        }
+
+        const packet2 = buildProtocolPacket(CMD_UPDATE_DATA_REMAINDER_DSP, "00000001");
+        const reply = await this.SendCommandAndParse(this.serialPort!, packet2);
+        if (!reply || reply.errorCode !== '00')
+        {
+            console.error("Communication error! Firmware upgrade failed!");
+            throw new Error(`Failed to send DSP block data due to device error: ${reply?.errorCode}`);
+        }
         console.log('Firmware data sending completed.');
 
     }
@@ -317,7 +487,6 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //             int Progress, OldProgress;
 //             int AppPresent = 0;
 //             int timeout_counter = 0;
-//             int WrDataCounter = 0;
 //             //int number_version = 0;
 
 
@@ -935,7 +1104,7 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //             //--------------------------------------------
 //             //--------------------------------------------
 
-//         int Current_Size = 0;
+//         int Current_size = 0;
 //             //-------------------------------------------------
 //             //  PROGRAM FLASH
 //             //-------------------------------------------------
@@ -969,9 +1138,9 @@ export class NeptuneTXUpdater extends BaseUpdater {
 
 //             OldProgress = 0;
 
-//             int Progress2 = 0;
+//             Progress2 = 0;
 
-//             int line_to_debug = 4;
+//             line_to_debug = 4;
 
 //             //num_byte = "";
 //             st_addressL = "";
@@ -1048,14 +1217,14 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //                                 serialPort1.Close();
 //                                 return;
 //                             }
-//                             Current_Size = 0;
+//                             Current_size = 0;
 //                         }
 
-//                         Current_Size += (int)nByte/2;
-//                         if (Current_Size >= 2048)
+//                         Current_size += (int)nByte/2;
+//                         if (Current_size >= 2048)
 //                         {
-// //                            Current_Size -= 2048;
-//                             Current_Size = 0;
+// //                            Current_size -= 2048;
+//                             Current_size = 0;
 //                         }
 // retry_send_command1:
 //                         WrDataCounter++;
@@ -1168,7 +1337,7 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //                                 return;
 //                             }
 //                         }
-//                         Current_Size = 0;
+//                         Current_size = 0;
 
 
 //                         st_addressH = line.Substring(9, 4);
@@ -1209,7 +1378,7 @@ export class NeptuneTXUpdater extends BaseUpdater {
                             
 //                             }
 //                             */
-//                             if (RxBuffer.Substring(0, 7) == "@00UA40")
+//                             if (RxBuffer.Substring(0, 7) == "@00UG40")
 //                             {
 //                                 ErrorCounter++;
 //                                 lblErrCounter.Text = ErrorCounter.ToString();
@@ -1315,18 +1484,12 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //             } while (true);
 //             if ((checkBox6.Checked == true))
 //             {
-//                 /*
-//                 if (CurrentAddress == 0x803A000)
-//                 {
-//                     // sto cercando di
-//                 }
-//                 */
 //                 RxBuffer = SendCommand(CMD_UPDATE_DATA_REMAINDER_STM32, "00");
 
 
 //                 if (RxBuffer != "")
 //                 {
-//                     if (RxBuffer.Substring(0, 7) != "@00UU00")
+//                     if (RxBuffer.Substring(0, 7) != "@00UZ00")
 //                     {
 //                         // errore di CRC o altro
 //                         DisplayIncrementalMessage("04-2 other:" + RxBuffer + "\n");
@@ -1424,12 +1587,15 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //             nByte = 0;
 //             num_line = 0;
 
-//             string stAddress = "";
-//             string stByteToRead = "";
-//             string stCompare = "";
-//             string stRead = "";
+//             stAddress = "";
+//             stByteToRead = "";
+//             stCompare = "";
+//             stRead = "";
+//             done = false;
 
 //             AppRetryCounter = 0;
+
+//             verify_ok = true;
 
 //             do
 //             {
@@ -1659,7 +1825,6 @@ export class NeptuneTXUpdater extends BaseUpdater {
 
 
 
-
 //             DisplayIncrementalMessage("Info sect programming...");
 //             this.Refresh();
 //             System.Threading.Thread.Sleep(2000);
@@ -1831,7 +1996,7 @@ export class NeptuneTXUpdater extends BaseUpdater {
 
 
 // skip_erase_dsp:
-//             Current_Size = 0;
+//             Current_size = 0;
 //             //-------------------------------------------------
 //             //  PROGRAM DSP FLASH
 //             //-------------------------------------------------
@@ -1939,16 +2104,16 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //                                 serialPort1.Close();
 //                                 return;
 //                             }
-//                             Current_Size = 0;
+//                             Current_size = 0;
 //                         }
 
-//                         Current_Size += (int)nByte / 2;
+//                         Current_size += (int)nByte / 2;
 //                     retry_send_command1:
 //                         WrDataCounter++;
-//                         if (Current_Size >= 2048)
+//                         if (Current_size >= 2048)
 //                         {
 //                             RxBuffer = SendDataDSP(st, "00");
-//                             Current_Size = 0;
+//                             Current_size = 0;
 //                         }else
 //                         {
 //                             RxBuffer = SendDataDSP(st, "00");
@@ -2055,7 +2220,7 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //                                 return;
 //                             }
 //                         }
-//                         Current_Size = 0;
+//                         Current_size = 0;
 
 
 //                         st_addressH = line.Substring(9, 4);
@@ -2181,12 +2346,6 @@ export class NeptuneTXUpdater extends BaseUpdater {
 //                     Progress2 = 1;
 //                 }
 //                 num_line++;
-//                 /*
-//                 if (line_to_debug == num_line)
-//                 {
-//                     goto end_program;
-//                 }
-//                 */
 //                 //System.Threading.Thread.Sleep(200);
 //                 Progress2 = ((int)num_line * (int)100) / (int)tot_line_dsp;
 //                 if (Progress2 != OldProgress)

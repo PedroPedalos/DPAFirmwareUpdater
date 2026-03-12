@@ -42,7 +42,7 @@ export abstract class BaseUpdater implements IBaseUpdater {
     }
 
     public async findDevice(): Promise<DeviceInfo | null> {
-        const ports = await SerialPort.list();
+        const ports = (await SerialPort.list()).reverse(); // Reverse the list to prioritize certain ports (e.g., on Windows, COM3 and above are often USB serial devices)
         if (ports.length === 0) {
             console.log('No serial ports found.');
             return null;
@@ -68,22 +68,11 @@ export abstract class BaseUpdater implements IBaseUpdater {
             }
 
             try {
-                // Try triton protocol first, if it fails, try neptune protocol
-                let packet = buildChargerProtocolPacket('RP', '');
+                // Try Neptune protocol first, if it fails, try Triton protocol
+                port.flush(); // Clear any existing data in the buffer before sending commands
+                port.once('data', () => {});
+                let packet = buildProtocolPacket('RP', '');
                 let response = await this.SendCommand(port, packet);
-                console.log(`Received response from ${port.path}: ${response}`);
-                if (response.includes(this.TritonIdentifier)) {
-                    console.log(`Charger found on port ${port.path}`);
-
-                    return {
-                        type: DeviceType.CHARGER,
-                        port: port.path,
-                        identifier: response
-                    };
-                }
-                // Try Neptune protocol first, if it fails, try neptune protocol
-                packet = buildProtocolPacket('RP', '');
-                response = await this.SendCommand(port, packet);
                 console.log(`Received response from ${port.path}: ${response}`);
                 if (response.includes(this.NeptuneIdentifier)) {
                     console.log(`Transmitter found on port ${port.path}`);
@@ -94,6 +83,21 @@ export abstract class BaseUpdater implements IBaseUpdater {
                         identifier: response
                     };
                 }
+                // Try Triton protocol
+                port.flush(); // Clear any existing data in the buffer before sending commands
+                packet = buildChargerProtocolPacket('RP', '');
+                response = await this.SendCommand(port, packet);
+                console.log(`Received response from ${port.path}: ${response}`);
+                if (response.includes(this.TritonIdentifier)) {
+                    console.log(`Charger found on port ${port.path}`);
+
+                    return {
+                        type: DeviceType.CHARGER,
+                        port: port.path,
+                        identifier: response
+                    };
+                }
+                
             } catch (err) {
                 console.error(`Error communicating with port ${port.path}:`, err);
             } finally {
@@ -135,40 +139,57 @@ export abstract class BaseUpdater implements IBaseUpdater {
         return port;
     }
 
-    protected async SendCommandAndParse(port: SerialPort, command: string, timeout: number = 2000): Promise<ParsedPacket | null> {
+    protected async SendCommandAndParse(port: SerialPort, command: string, timeout: number = 600): Promise<ParsedPacket | null> {
         const reply = await this.SendCommand(port, command, timeout);
 
         return parseProtocolLine(reply);
     }
 
-    protected async SendCommand(port: SerialPort, command: string, timeout: number = 2000): Promise<string> {
-        try {
-            port.flush();
-            await new Promise<void>((resolve, reject) => {
-                port.write(command + packetTerminator, (err) => {
-                    if (err) reject(err);
-                    else resolve();
+    protected async SendCommand(port: SerialPort, command: string, timeout: number = 600): Promise<string> {
+        const maxRetries = 4;
+        let attempt = 0;
+        let lastError: any = null;
+        while (attempt < maxRetries) {
+            try {
+                port.flush();
+                await new Promise<void>((resolve, reject) => {
+                    port.write(command + packetTerminator, (err) => {
+                        if (err) reject(err);
+                        else resolve();
+                    });
                 });
-            });
 
+                const reply = await readLineWithTimeout(port, timeout);
+                console.log(`Sent: ${command} Received: ${reply}`);
 
-            const reply = await readLineWithTimeout(port, timeout);
-            console.log(`Sent: ${command} Received: ${reply}`);
-
-            // Verify reply validity
-            const rc = this.verifyReply(reply);
-            if (rc !== 0) {
-                console.error(`Received invalid reply: ${reply}`);
-                throw new Error(`Received invalid reply: ${reply}, error code: ${rc}`);
+                // Verify reply validity
+                const rc = this.verifyReply(reply);
+                if (rc !== 0) {
+                    console.error(`Received invalid reply: ${reply}`);
+                    throw new Error(`Received invalid reply: ${reply}, error code: ${rc}`);
+                }
+                // wait 100ms after receiving reply to allow device to process before next command
+                await new Promise(resolve => setTimeout(resolve, 15));
+                return reply;
+            } catch (error: any) {
+                lastError = error;
+                // Only retry on timeout error from readLineWithTimeout
+                if (error && error.message && error.message.toLowerCase().includes('timeout')) {
+                    attempt++;
+                    console.warn(`Timeout waiting for reply for command '${command}' (attempt ${attempt}/${maxRetries}), retrying...`);
+                    // Wait a bit before retrying
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                    continue;
+                } else {
+                    // For other errors, do not retry
+                    console.error(`Error sending command '${command}' to port ${port.path}:`, error);
+                    throw error;
+                }
             }
-
-            return reply;
-
-        } catch (error) {
-            console.error(`Error sending command '${command}' to port ${port.path}:`, error);
-            throw error;
         }
-
+        // If we get here, all retries failed
+        console.error(`Failed to get reply after ${maxRetries} attempts.`);
+        throw lastError || new Error(`Failed to get reply after ${maxRetries} attempts.`);
     }
 
     protected getVersion(strVersion: string): number[] {
