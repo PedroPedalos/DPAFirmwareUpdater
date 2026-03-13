@@ -32,7 +32,7 @@ export function verifyProtocol(replyMsg: string): number {
   } else if (cmd === 'E') {
     if (subcmd !== 'F') return -2;
   } else if (cmd === 'U') {
-    if (!('DSEBTWRAUXGZY'.includes(subcmd))) return -2;
+    if (!('DSEBTWRAUXGZYF'.includes(subcmd))) return -2;
   } else if (cmd === 'G') {
     if (subcmd !== 'C') return -2;
   } else {

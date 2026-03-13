@@ -10,8 +10,9 @@ import {
     packetTerminator
 } from './serialprotocol';
 import { getHexFileMeta } from "./hexfileHelper";
-import path from "path/win32";
+import path from "path";
 import { verifyProtocol } from "./protocolutil";
+import { appendFileSync } from "fs";
 
 export enum DeviceType {
     UNKNOWN,
@@ -70,9 +71,15 @@ export abstract class BaseUpdater implements IBaseUpdater {
             try {
                 // Try Neptune protocol first, if it fails, try Triton protocol
                 port.flush(); // Clear any existing data in the buffer before sending commands
+                port.write('\n'); // Send a newline to trigger any potential bootloader response
                 port.once('data', () => {});
+                port.flush(); // Clear any existing data in the buffer before sending commands
+                let response = '';
+                // TODO remove workaraound when TX is no longer sending debug data
+                do {
                 let packet = buildProtocolPacket('RP', '');
-                let response = await this.SendCommand(port, packet);
+                response = await this.SendCommand(port, packet, 100);
+                } while (response.trim().indexOf('*') !== -1 && response.trim().indexOf('#') !== -1); // Keep trying until we get a non-empty response or timeout occurs
                 console.log(`Received response from ${port.path}: ${response}`);
                 if (response.includes(this.NeptuneIdentifier)) {
                     console.log(`Transmitter found on port ${port.path}`);
@@ -85,8 +92,8 @@ export abstract class BaseUpdater implements IBaseUpdater {
                 }
                 // Try Triton protocol
                 port.flush(); // Clear any existing data in the buffer before sending commands
-                packet = buildChargerProtocolPacket('RP', '');
-                response = await this.SendCommand(port, packet);
+                let packet = buildChargerProtocolPacket('RP', '');
+                response = await this.SendCommand(port, packet, 100);
                 console.log(`Received response from ${port.path}: ${response}`);
                 if (response.includes(this.TritonIdentifier)) {
                     console.log(`Charger found on port ${port.path}`);
@@ -146,6 +153,13 @@ export abstract class BaseUpdater implements IBaseUpdater {
     }
 
     protected async SendCommand(port: SerialPort, command: string, timeout: number = 600): Promise<string> {
+        // Trace command to log file
+        const logFilePath = path.join(process.cwd(), "serial_commands.log");
+        try {
+            appendFileSync(logFilePath, `${command}\n`);
+        } catch (err) {
+            console.error(`Failed to write command to log file:`, err);
+        }
         const maxRetries = 4;
         let attempt = 0;
         let lastError: any = null;
@@ -162,6 +176,8 @@ export abstract class BaseUpdater implements IBaseUpdater {
                 const reply = await readLineWithTimeout(port, timeout);
                 console.log(`Sent: ${command} Received: ${reply}`);
 
+                //
+
                 // Verify reply validity
                 const rc = this.verifyReply(reply);
                 if (rc !== 0) {
@@ -169,7 +185,7 @@ export abstract class BaseUpdater implements IBaseUpdater {
                     throw new Error(`Received invalid reply: ${reply}, error code: ${rc}`);
                 }
                 // wait 100ms after receiving reply to allow device to process before next command
-                await new Promise(resolve => setTimeout(resolve, 15));
+                await new Promise(resolve => setTimeout(resolve, 10));
                 return reply;
             } catch (error: any) {
                 lastError = error;
