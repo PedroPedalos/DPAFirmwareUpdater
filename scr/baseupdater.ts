@@ -127,6 +127,11 @@ export abstract class BaseUpdater implements IBaseUpdater {
     protected async OpenSerialPort(portName: string): Promise<SerialPort> {
         const port = new SerialPort({ path: portName, baudRate: 115200, dataBits: 8, stopBits: 2, parity: "none", autoOpen: false });
         console.log(`Checking port: ${port.path}`);
+        if (port.isOpen) {
+            console.error(`Port ${port.path} is already open. Closing it.`);
+            port.close();
+        }
+        console.log(`Opening port ${port.path}...`);
         try {
             await new Promise<void>((resolve, reject) => {
                 port.open((err) => {
